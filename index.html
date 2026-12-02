@@ -890,6 +890,38 @@ function renderMenu(){
  $('dishList').innerHTML=(expanded?dishes:dishes.slice(0,6)).map((d,i)=>{const tags=d.foodTypes?.filter(type=>type!=='else')||[];if(!tags.length){const tag=dietary(d);if(tag)tags.push(tag);}const pick=/chef|شيف|שף/.test(d.name.toLowerCase())||d.chefPick;return `<article class="dish"><div class="dish-title"><h4>${esc(d.name)}</h4><span class="dish-price" dir="ltr">${esc(d.price)}</span></div>${d.description?`<p>${esc(d.description)}</p>`:''}<div class="tags">${tags.map(tag=>`<span class="tag">${esc(t(tag))}</span>`).join('')}${pick?`<span class="tag chef">${esc(t('chefPick'))}</span>`:''}</div></article>`;}).join('');
  $('moreDishes').hidden=dishes.length<=6;$('moreDishes').textContent=t(expanded?'viewLess':'viewMore');
 }
+
+// The embedded menu remains available if the admin feed is offline or invalid.
+function safeMenuFeed(current,feed){
+ if(!feed||!Number.isSafeInteger(feed.revision)||feed.revision<0||!feed.menu||typeof feed.menu!=='object'||Array.isArray(feed.menu))return false;
+ const keys=Object.keys(current),langs=['ar','he','en'];
+ if(Object.keys(feed.menu).length!==keys.length)return false;
+ for(const key of keys){
+  const group=feed.menu[key];if(!Object.hasOwn(feed.menu,key)||!group||Object.keys(group).length!==3)return false;
+  for(const locale of langs){
+   const dishes=group[locale];if(!Array.isArray(dishes)||dishes.length>100)return false;
+   for(const d of dishes){
+    if(!d||typeof d.name!=='string'||!d.name.trim()||d.name.length>160||typeof d.description!=='string'||d.description.length>700||typeof d.price!=='string'||!/^₪\d{1,5}(?:\.\d{1,2})?(?: \/ ₪\d{1,5}(?:\.\d{1,2})?)?$/.test(d.price))return false;
+    if(d.foodTypes!==undefined&&(!Array.isArray(d.foodTypes)||d.foodTypes.length>10||!d.foodTypes.every(x=>typeof x==='string'&&/^[a-z-]{1,25}$/.test(x))))return false;
+    if(d.chefPick!==undefined&&typeof d.chefPick!=='boolean')return false;
+   }
+  }
+ }
+ return feed.revision>0||JSON.stringify(current)===JSON.stringify(feed.menu);
+}
+async function loadStaffMenu(){
+ const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),4400);
+ try{
+  const response=await fetch('https://chef-waleed-menu-admin.meliodasin14.chatgpt.site/menu.json',{credentials:'omit',signal:controller.signal,cache:'no-cache'});
+  if(!response.ok)return;
+  const feed=await response.json();
+  if(!safeMenuFeed(MENU,feed))return;
+  Object.assign(MENU,feed.menu);
+  $('menu').dataset.menuSource='staff-feed';
+  $('menu').dataset.menuRevision=String(feed.revision);
+  renderMenu();
+ }catch{}finally{clearTimeout(timeout);}
+}
 function setCategory(c){if(!MENU[c])return false;const top=scrollY;category=c;expanded=false;renderMenu();window.scrollTo({top,behavior:'instant'});return true;}
 function renderReviews(){
  const approved=demo.reviews.filter(r=>r.status==='approved');
@@ -1017,7 +1049,7 @@ function alignEntry(){if(entryUntouched){goToSection(location.hash.slice(1));upd
 window.addEventListener('pageshow',e=>{if(e.persisted)entryUntouched=true;requestAnimationFrame(alignEntry);});
 window.addEventListener('DOMContentLoaded',()=>{alignEntry();document.fonts?.ready.then(()=>requestAnimationFrame(alignEntry));},{once:true});
 
-$('year').textContent=new Date().getFullYear();$('bookingDate').value=zoneDate().date;updateTimes();setLanguage(lang);
+$('year').textContent=new Date().getFullYear();$('bookingDate').value=zoneDate().date;updateTimes();setLanguage(lang);loadStaffMenu();
 window.addEventListener('storage',e=>{if(e.key!==KEY)return;try{const value=JSON.parse(e.newValue);if(value&&Array.isArray(value.reviews)&&Array.isArray(value.bookings)){demo=value;renderReviews();if($('ownerDialog').open)renderQueue();}}catch(err){}});
 if(document.modelContext?.registerTool){
  const lifecycle=new AbortController();window.addEventListener('pagehide',()=>lifecycle.abort(),{once:true});
